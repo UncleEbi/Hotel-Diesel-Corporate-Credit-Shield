@@ -29,3 +29,6 @@ test-results
 # Workspace runtime
 .freecode
 .freecode-source-ready
+
+# Transfer bundle shipped with the download, not part of the repo
+artifacts/*.bundle
