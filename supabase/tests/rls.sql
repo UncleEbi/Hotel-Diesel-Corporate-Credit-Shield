@@ -281,4 +281,89 @@ begin;
         values ('ffffffff-ffff-4fff-8fff-ffffffffffff','Thief Ltd','Nobody','08000000000') $q$);
 rollback;
 
+-- --------------------------------------------------- anomaly reviews (RLS)
+begin;
+  set local role authenticated;
+  set local request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111'; -- owner
+
+  do $$
+  declare
+    v_log   uuid;
+    v_clean uuid;
+  begin
+    select id into v_log from public.generator_logs where anomaly_flag limit 1;
+    select id into v_clean from public.generator_logs where not anomaly_flag limit 1;
+
+    insert into public.anomaly_reviews
+      (property_id, log_id, outcome, note, reviewed_by)
+    values ('9f1d6a40-1d0e-4f5a-9a1b-1f3c7a5e2b10', v_log, 'confirmed',
+            'Owner recorded the judgement for the RLS matrix.', 
+            '11111111-1111-4111-8111-111111111111');
+    raise notice 'PASS: owner may review a flagged shift';
+
+    begin
+      insert into public.anomaly_reviews
+        (property_id, log_id, outcome, note, reviewed_by)
+      values ('9f1d6a40-1d0e-4f5a-9a1b-1f3c7a5e2b10', v_clean, 'confirmed',
+              'Trying to review a clean shift.', '11111111-1111-4111-8111-111111111111');
+      raise exception 'FAIL: clean shift accepted a review';
+    exception when others then
+      if sqlerrm like 'FAIL %' then raise; end if;
+      raise notice 'PASS: clean shift review rejected (%)', sqlerrm;
+    end;
+
+    begin
+      insert into public.anomaly_reviews
+        (property_id, log_id, outcome, note, reviewed_by)
+      values ('9f1d6a40-1d0e-4f5a-9a1b-1f3c7a5e2b10', v_log, 'confirmed',
+              'Filing a review in someone else''s name.', 
+              '22222222-2222-4222-8222-222222222222');
+      raise exception 'FAIL: review accepted a forged reviewer';
+    exception when others then
+      if sqlerrm like 'FAIL %' then raise; end if;
+      raise notice 'PASS: forged reviewer rejected (%)', sqlerrm;
+    end;
+  end;
+  $$;
+rollback;
+
+begin;
+  set local role authenticated;
+  set local request.jwt.claim.sub = '44444444-4444-4444-8444-444444444444'; -- gen_operator
+
+  do $$
+  declare v_log uuid;
+  begin
+    select id into v_log from public.generator_logs where anomaly_flag limit 1;
+    if v_log is null then raise exception 'FAIL: no flagged shift to test'; end if;
+
+    begin
+      insert into public.anomaly_reviews
+        (property_id, log_id, outcome, note, reviewed_by)
+      values ('9f1d6a40-1d0e-4f5a-9a1b-1f3c7a5e2b10', v_log, 'explained',
+              'Operator grading their own shift.', 
+              '44444444-4444-4444-8444-444444444444');
+      raise exception 'FAIL: operator was allowed to review a flag';
+    exception when others then
+      if sqlerrm like 'FAIL %' then raise; end if;
+      raise notice 'PASS: operator denied review (%)', sqlerrm;
+    end;
+  end;
+  $$;
+rollback;
+
+begin;
+  set local role authenticated;
+  set local request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111'; -- owner
+  do $$
+  declare n integer;
+  begin
+    select count(*) into n from public.v_generator_log_metrics
+     where property_id = '9f1d6a40-1d0e-4f5a-9a1b-1f3c7a5e2b10';
+    if n = 0 then raise exception 'FAIL: view returned nothing for the owner'; end if;
+    raise notice 'PASS: review columns visible through the metrics view';
+  end;
+  $$;
+rollback;
+
 drop function if exists public.pg_temp_expect_blocked(text, text);

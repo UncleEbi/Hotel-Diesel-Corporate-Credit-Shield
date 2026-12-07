@@ -43,7 +43,10 @@ export function Shell({ children }: { children: ReactNode }) {
   if (!store || !user) return null;
 
   const property = store.property();
-  const flagged = store.logs().filter((l) => l.anomaly_flag).length;
+  // Only unreviewed flags are actionable; closed ones are history.
+  const flagged = store
+    .logs()
+    .filter((l) => l.anomaly_flag && (!l.review_outcome || l.review_outcome === "open")).length;
   const overdue = store.bookings().filter((b) => b.status === "overdue").length;
 
   const items: NavItem[] = [

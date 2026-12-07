@@ -336,3 +336,101 @@ describe("report aggregates used on screen", () => {
     ).toBe(193);
   });
 });
+
+describe("anomaly reviews — closing the loop on a flag", () => {
+  const openLog = () => store.logs(200).find((l) => l.anomaly_flag && (!l.review_outcome || l.review_outcome === "open"))!;
+
+  test("the seed ships one deliberately open flag", () => {
+    const summary = store.anomalySummary();
+    expect(summary.flagged).toBe(4);
+    expect(summary.open).toBe(1);
+    expect(summary.recoveredLiters).toBe(28);
+    expect(store.openAnomalies().length).toBe(1);
+  });
+
+  test("an open flag reports review_outcome 'open' through the view", () => {
+    expect(openLog().review_outcome).toBe("open");
+  });
+
+  test("a review closes the flag without altering the operator's reading", () => {
+    const log = openLog();
+    const reading = {
+      dipstick_start: log.dipstick_start_liters,
+      dipstick_stop: log.dipstick_stop_liters,
+      start: log.start_time,
+      stop: log.stop_time,
+    };
+
+    store.reviewAnomaly(
+      { logId: log.id, outcome: "recovered", note: "Fuel returned to the tank after the count.", recoveredLiters: "12.5" },
+      owner,
+    );
+
+    const after = store.logs(200).find((l) => l.id === log.id)!;
+    expect(after.review_outcome).toBe("recovered");
+    expect(after.recovered_liters).toBe(12.5);
+    expect(after.reviewed_by_name).toBe("Ebiere Brisibe");
+    // The evidence is untouched.
+    expect(after.dipstick_start_liters).toBe(reading.dipstick_start);
+    expect(after.dipstick_stop_liters).toBe(reading.dipstick_stop);
+    expect(after.start_time).toBe(reading.start);
+    expect(after.stop_time).toBe(reading.stop);
+    // Still flagged: closing a review does not rewrite history.
+    expect(after.anomaly_flag).toBe(1);
+    expect(store.openAnomalies().length).toBe(0);
+  });
+
+  test("a review is written to the audit log", () => {
+    const actions = store.auditLog(10).map((e) => e.action);
+    expect(actions).toContain("anomaly.recovered");
+  });
+
+  test("the operator cannot grade their own shift", () => {
+    const flagged = store.logs(200).find((l) => l.anomaly_flag)!;
+    expect(() =>
+      store.reviewAnomaly({ logId: flagged.id, outcome: "explained", note: "Nothing to see here.", recoveredLiters: "" }, operator),
+    ).toThrow(/Only the owner, GM or accountant/);
+  });
+
+  test("a clean shift cannot be reviewed", async () => {
+    const clean = store.logs(200).find((l) => !l.anomaly_flag)!;
+    expect(() =>
+      store.reviewAnomaly({ logId: clean.id, outcome: "confirmed", note: "Trying to review a clean shift.", recoveredLiters: "" }, owner),
+    ).toThrow(/within tolerance/);
+  });
+
+  test("recovery litres are required, and only on a recovery", () => {
+    const flagged = store.logs(200).find((l) => l.anomaly_flag)!;
+    expect(() =>
+      store.reviewAnomaly({ logId: flagged.id, outcome: "recovered", note: "Recovered, trust me.", recoveredLiters: "" }, owner),
+    ).toThrow(/how many litres/);
+    expect(() =>
+      store.reviewAnomaly({ logId: flagged.id, outcome: "explained", note: "Explained away.", recoveredLiters: "10" }, owner),
+    ).toThrow(/Only a 'recovered' review/);
+  });
+
+  test("a note is mandatory evidence", () => {
+    const flagged = store.logs(200).find((l) => l.anomaly_flag)!;
+    expect(() =>
+      store.reviewAnomaly({ logId: flagged.id, outcome: "confirmed", note: "  ", recoveredLiters: "" }, owner),
+    ).toThrow(/short note/);
+  });
+
+  test("a re-review is a new row and the newest judgement wins", () => {
+    const log = store.logs(200).find((l) => l.anomaly_flag)!;
+    const before = store.reviews(log.id).length;
+    store.reviewAnomaly({ logId: log.id, outcome: "explained", note: "Second look: the fault was real.", recoveredLiters: "" }, accountant);
+    const history = store.reviews(log.id);
+    expect(history.length).toBe(before + 1);
+    expect(history[0].reviewed_by_name).toBe("Tunde Adeyemi");
+    expect(store.logs(200).find((l) => l.id === log.id)!.review_outcome).toBe("explained");
+  });
+
+  test("the review table rejects edits and deletes at the SQL layer", () => {
+    const log = store.logs(200).find((l) => l.anomaly_flag)!;
+    expect(() => store.db.run("UPDATE anomaly_reviews SET note = 'rewritten' WHERE log_id = ?", [log.id])).toThrow(
+      /append-only/,
+    );
+    expect(() => store.db.run("DELETE FROM anomaly_reviews WHERE log_id = ?", [log.id])).toThrow(/append-only/);
+  });
+});

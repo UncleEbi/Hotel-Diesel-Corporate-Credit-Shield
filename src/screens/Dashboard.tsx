@@ -52,6 +52,8 @@ export function Dashboard() {
   const inRange = (iso: string) => Date.parse(iso) >= Date.now() - range * 86_400_000;
   const periodLogs = logs.filter((l) => inRange(l.start_time));
   const flagged = periodLogs.filter((l) => l.anomaly_flag);
+  // "Need a look" means nobody has judged them yet; a closed flag is history.
+  const openFlags = flagged.filter((l) => !l.review_outcome || l.review_outcome === "open");
   const leakLiters = periodLogs.reduce((s, l) => s + (l.leaked_liters ?? 0), 0);
   const leakValue = leakLiters * property.diesel_price_ngn;
   const consumed = periodLogs.reduce((s, l) => s + (l.fuel_consumed_liters ?? 0), 0);
@@ -79,12 +81,18 @@ export function Dashboard() {
         title={`Good ${greeting()}, ${firstName(user.full_name)}`}
         lede={
           <>
-            {formatWeekday(today)} · {property.name}. {flagged.length > 0 ? (
+            {formatWeekday(today)} · {property.name}.{" "}
+            {openFlags.length > 0 ? (
               <>
                 <b style={{ color: "var(--red)" }}>
-                  {flagged.length} shift{flagged.length === 1 ? "" : "s"} need a look
+                  {openFlags.length} shift{openFlags.length === 1 ? " needs" : "s need"} a look
                 </b>{" "}
                 and {overdueBookings.length} client invoice{overdueBookings.length === 1 ? "" : "s"} are past due.
+              </>
+            ) : flagged.length > 0 ? (
+              <>
+                Every diesel flag from the last {range} days has been reviewed;{" "}
+                {overdueBookings.length} client invoice{overdueBookings.length === 1 ? "" : "s"} still past due.
               </>
             ) : (
               <>No diesel anomalies in the last {range} days. Debtor follow-up still due.</>

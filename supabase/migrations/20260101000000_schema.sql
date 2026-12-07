@@ -202,6 +202,25 @@ create table if not exists public.payments (
 
 create index if not exists payments_booking_idx on public.payments (booking_id);
 
+-- A review is a judgement on a flagged shift, kept apart from the log itself
+-- so the operator's reading is never altered. Append-only; newest row wins.
+create table if not exists public.anomaly_reviews (
+  id              uuid primary key default gen_random_uuid(),
+  property_id     uuid not null references public.properties (id) on delete cascade,
+  log_id          uuid not null references public.generator_logs (id) on delete cascade,
+  outcome         text not null check (outcome in ('confirmed', 'recovered', 'explained')),
+  note            text not null check (length(btrim(note)) >= 4),
+  recovered_liters numeric(10, 2) not null default 0 check (recovered_liters >= 0),
+  reviewed_by     uuid not null references public.user_profiles (id),
+  created_at      timestamptz not null default now(),
+  constraint recovered_only_when_recovered
+    check ((outcome = 'recovered' and recovered_liters > 0)
+        or (outcome <> 'recovered' and recovered_liters = 0))
+);
+
+create index if not exists anomaly_reviews_log_idx
+  on public.anomaly_reviews (log_id, created_at desc);
+
 create table if not exists public.audit_log (
   id          bigserial primary key,
   property_id uuid not null,
@@ -425,6 +444,56 @@ drop trigger if exists b_evaluate_generator_log on public.generator_logs;
 create trigger b_evaluate_generator_log
   before insert or update on public.generator_logs
   for each row execute function public.evaluate_generator_log();
+
+-- A review may only point at a flagged shift on its own property, and it must
+-- be filed by someone allowed to judge one.
+create or replace function public.guard_anomaly_review()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_flag     boolean;
+  v_property uuid;
+begin
+  select (l.anomaly_flag is true), l.property_id
+    into v_flag, v_property
+    from public.generator_logs l
+   where l.id = new.log_id;
+
+  if v_property is null then
+    raise exception 'That shift log does not exist';
+  end if;
+  if not v_flag then
+    raise exception 'Only a flagged shift can be reviewed';
+  end if;
+  if v_property <> new.property_id then
+    raise exception 'Review does not belong to this property';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists a_guard_anomaly_review on public.anomaly_reviews;
+create trigger a_guard_anomaly_review
+  before insert on public.anomaly_reviews
+  for each row execute function public.guard_anomaly_review();
+
+create or replace function public.forbid_anomaly_review_mutation()
+returns trigger
+language plpgsql
+as $$
+begin
+  raise exception 'Anomaly reviews are append-only. Record a new review instead.';
+end;
+$$;
+
+drop trigger if exists b_no_mutate_anomaly_review on public.anomaly_reviews;
+create trigger b_no_mutate_anomaly_review
+  before update or delete on public.anomaly_reviews
+  for each row execute function public.forbid_anomaly_review_mutation();
 
 create or replace function public.forbid_generator_log_delete()
 returns trigger
@@ -677,6 +746,14 @@ begin
     when 'payments' then format('₦%s payment recorded', v_row ->> 'amount_ngn')
     when 'event_bookings' then format('%s in %s', v_row ->> 'event_title', v_row ->> 'hall_name')
     when 'corporate_debtors' then format('%s (credit limit ₦%s)', v_row ->> 'organization_name', v_row ->> 'credit_limit_ngn')
+    when 'anomaly_reviews' then format(
+      'Flag on shift %s marked %s%s%s',
+      left(coalesce(v_row ->> 'log_id', ''), 8),
+      v_row ->> 'outcome',
+      case when (v_row ->> 'recovered_liters')::numeric > 0
+           then ', ' || (v_row ->> 'recovered_liters') || ' L recovered' else '' end,
+      ' — ' || coalesce(v_row ->> 'note', '')
+    )
     else tg_table_name
   end;
 
@@ -711,7 +788,7 @@ declare
 begin
   foreach t in array array[
     'generator_logs', 'diesel_deliveries', 'event_extras',
-    'payments', 'event_bookings', 'corporate_debtors'
+    'payments', 'event_bookings', 'corporate_debtors', 'anomaly_reviews'
   ]
   loop
     execute format('drop trigger if exists audit_%1$s on public.%1$I', t);
@@ -736,6 +813,7 @@ alter table public.event_bookings     enable row level security;
 alter table public.event_extras       enable row level security;
 alter table public.payments           enable row level security;
 alter table public.audit_log          enable row level security;
+alter table public.anomaly_reviews    enable row level security;
 
 -- Properties: members read their own property; owner_gm may update it.
 drop policy if exists properties_select on public.properties;
@@ -913,6 +991,20 @@ create policy payments_delete on public.payments
   for delete to authenticated
   using (property_id = public.current_property_id() and public.app_role() = 'owner_gm');
 
+-- Anomaly reviews: everyone on the property may read them; only the owner, GM
+-- and accountant may file one. There is no update or delete policy at all.
+drop policy if exists anomaly_reviews_select on public.anomaly_reviews;
+create policy anomaly_reviews_select on public.anomaly_reviews
+  for select to authenticated
+  using (property_id = public.current_property_id());
+
+drop policy if exists anomaly_reviews_insert on public.anomaly_reviews;
+create policy anomaly_reviews_insert on public.anomaly_reviews
+  for insert to authenticated
+  with check (property_id = public.current_property_id()
+              and public.app_role() in ('owner_gm', 'accountant')
+              and reviewed_by = auth.uid());
+
 -- Audit: owner and accountant only. No insert policy — rows come from triggers.
 drop policy if exists audit_select on public.audit_log;
 create policy audit_select on public.audit_log
@@ -1046,10 +1138,23 @@ select
   g.expected_burn_rate_lph,
   g.tolerance_pct,
   g.kva_rating,
-  u.full_name as logged_by_name
+  u.full_name as logged_by_name,
+  r.outcome as review_outcome,
+  r.note as review_note,
+  r.recovered_liters,
+  r.reviewed_by,
+  ru.full_name as reviewed_by_name,
+  r.created_at as reviewed_at
 from public.generator_logs l
 join public.generators g on g.id = l.generator_id
-left join public.user_profiles u on u.id = l.logged_by;
+left join public.user_profiles u on u.id = l.logged_by
+left join lateral (
+  select ar.* from public.anomaly_reviews ar
+   where ar.log_id = l.id
+   order by ar.created_at desc, ar.id desc
+   limit 1
+) r on true
+left join public.user_profiles ru on ru.id = r.reviewed_by;
 
 create or replace view public.v_debtor_balances
 with (security_invoker = true) as
