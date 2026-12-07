@@ -53,3 +53,12 @@ audit trail, team & access. Unknown hashes render a real "not found" panel, not 
 ## Git
 - Repo initialized locally with 3 commits. No GitHub remote: this workspace has no `gh`, token or netrc, so
   pushing is the owner's step (download the source ZIP, add the remote, push).
+
+## PWA
+- `vite-plugin-pwa` (generateSW) precaches the shell, fonts and the sql.js WASM so the ledger opens
+  offline. `registerType: "prompt"` + `<UpdateBanner>`: never reload under an operator mid-shift.
+- Dev mode serves no service worker by design. Verify offline with:
+  `bun run build && node scripts/serve-dist.mjs dist 4173`, then load 4173 with Playwright and
+  `setOffline(true)` — dashboard and /alerts must both render.
+- `allowedHosts` reads `FREECODE_PREVIEW_HOST` from the preview process env; it is not set in an
+  ordinary shell, which is expected (fallback `[]` keeps Vite's default host check).
