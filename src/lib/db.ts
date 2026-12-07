@@ -1,5 +1,4 @@
 import initSqlJs, { type Database } from "sql.js";
-import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { SCHEMA_SQL } from "./schema";
 import { seedEmpty, DEMO } from "./seed";
 import type {
@@ -221,7 +220,9 @@ export class Store {
   }
 
   static async load(): Promise<Store> {
-    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    // Served from public/ (copied by scripts/sync-wasm.mjs) so the bundler never
+    // has to treat a .wasm file as a JS module.
+    const SQL = await initSqlJs({ locateFile: () => `${import.meta.env.BASE_URL}sql-wasm.wasm` });
     const saved = await idbGet();
     let db: Database;
     if (saved && saved.byteLength > 0) {

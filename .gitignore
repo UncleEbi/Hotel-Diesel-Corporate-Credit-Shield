@@ -32,3 +32,6 @@ test-results
 
 # Transfer bundle shipped with the download, not part of the repo
 artifacts/*.bundle
+
+# Copied in by scripts/sync-wasm.mjs from node_modules
+public/sql-wasm.wasm
