@@ -13,6 +13,7 @@ import { Reports } from "./screens/Reports";
 import { Audit } from "./screens/Audit";
 import { Team } from "./screens/Team";
 import { EmptyState, PageHead } from "./components/ui";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { IconGauge } from "./components/icons";
 
 const SCREENS: { path: string; render: () => React.ReactElement }[] = [
@@ -37,6 +38,7 @@ function Screens() {
 
   return (
     <Shell>
+      <UpdateBanner />
       {top === "" ? (
         <Dashboard />
       ) : match ? (

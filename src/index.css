@@ -2261,3 +2261,41 @@ table.data .strong {
   color: var(--ink-2);
   line-height: 1.5;
 }
+
+/* Service-worker update prompt */
+.update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px 9px 16px;
+  background: var(--green-900);
+  color: #eef3ea;
+  border-radius: 999px;
+  box-shadow: 0 12px 30px -12px rgba(12, 38, 33, 0.55);
+  font-size: 12.5px;
+  max-width: calc(100vw - 24px);
+}
+
+.update-banner .btn {
+  background: #eef3ea;
+  color: var(--green-900);
+  border-color: transparent;
+  white-space: nowrap;
+}
+
+.update-banner .link {
+  color: #b9c9bd;
+}
+
+@media (max-width: 520px) {
+  .update-banner {
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+    font-size: 12px;
+    gap: 8px;
+  }
+}
