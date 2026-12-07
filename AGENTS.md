@@ -56,6 +56,9 @@ audit trail, team & access. Unknown hashes render a real "not found" panel, not 
 - This workspace has **no** GitHub credentials (no `gh`, SSH key, token, or credential helper), so pushing is
   the owner's step: download the source (which includes `.git`) and run `git push origin main` with their own
   login, or a PAT over HTTPS.
+- `scripts/push-to-github.sh` does that in one step and rebuilds `.git` from `artifacts/leakage-shield.bundle`
+  if the download arrived without it. Verified end-to-end against a bare repo seeded with the real
+  `Initial commit`: detects the fast-forward, pushes 10 commits, remote ends at 11.
 - `artifacts/*.bundle` is gitignored; `artifacts/leakage-shield.bundle` is a full-history bundle for transfers.
 
 ## PWA
