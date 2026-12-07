@@ -43,3 +43,13 @@ audit trail, team & access. Unknown hashes render a real "not found" panel, not 
 - Preview has to run with `--strictPort` (`.freecode/preview.sh`). A stale IPv6 listener on 3000 otherwise
   pushes Vite to 3001+ and the preview hostname shows an empty page.
 - `vite.config.ts` must not declare the `vite-plus` JS lint plugin on this VM; it panics Oxlint. Native rules only.
+
+## Verification in this workspace
+- A Chromium headless shell is available at `$FREECODE_CHROMIUM_PATH`; Playwright lives at
+  `/opt/freecode-tools/node_modules/playwright`. Use `scripts/check-ui.cjs` (all screens, fails on console
+  errors) and `scripts/shoot.cjs` (README screenshots into `artifacts/readme/`).
+- Verified state: 9/9 screens render, 0 console errors, 24/24 data tests, lint 0 errors.
+
+## Git
+- Repo initialized locally with 3 commits. No GitHub remote: this workspace has no `gh`, token or netrc, so
+  pushing is the owner's step (download the source ZIP, add the remote, push).
