@@ -36,6 +36,25 @@ interface Toast {
 
 const SESSION_KEY = "leakage-shield:user";
 
+/** Browsers can deny storage (private mode, blocked cookies, a sandboxed iframe).
+ *  The app must still run — it just forgets the seat between visits. */
+function readSession(): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(SESSION_KEY, id);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* storage unavailable — session is in-memory only */
+  }
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState<Store | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,7 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const s = await Store.load();
         if (cancelled) return;
         setStore(s);
-        const saved = localStorage.getItem(SESSION_KEY);
+        const saved = readSession();
         const profile = saved ? s.user(saved) : null;
         setUser(profile ?? null);
       } catch (err) {
@@ -90,14 +109,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!store) return;
       const profile = store.user(userId);
       if (!profile) return;
-      localStorage.setItem(SESSION_KEY, profile.id);
+      writeSession(profile.id);
       setUser(profile);
     },
     [store],
   );
 
   const signOut = useCallback(() => {
-    localStorage.removeItem(SESSION_KEY);
+    writeSession(null);
     setUser(null);
   }, []);
 
