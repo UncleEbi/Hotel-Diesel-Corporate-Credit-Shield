@@ -51,8 +51,12 @@ audit trail, team & access. Unknown hashes render a real "not found" panel, not 
 - Verified state: 9/9 screens render, 0 console errors, 24/24 data tests, lint 0 errors.
 
 ## Git
-- Repo initialized locally with 3 commits. No GitHub remote: this workspace has no `gh`, token or netrc, so
-  pushing is the owner's step (download the source ZIP, add the remote, push).
+- `origin` = https://github.com/UncleEbi/Hotel-Diesel-Corporate-Credit-Shield, branch `main`, history stacked
+  on the repo's `dcb943e Initial commit` so a push is a fast-forward.
+- This workspace has **no** GitHub credentials (no `gh`, SSH key, token, or credential helper), so pushing is
+  the owner's step: download the source (which includes `.git`) and run `git push origin main` with their own
+  login, or a PAT over HTTPS.
+- `artifacts/*.bundle` is gitignored; `artifacts/leakage-shield.bundle` is a full-history bundle for transfers.
 
 ## PWA
 - `vite-plugin-pwa` (generateSW) precaches the shell, fonts and the sql.js WASM so the ledger opens
