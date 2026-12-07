@@ -25,7 +25,7 @@ export function DemoMap() {
         <h2 style={{ fontSize: 15 }}>Pilot cluster</h2>
         <span className="aside tiny">Niger Delta · Phase 1</span>
       </div>
-      <svg viewBox="0 0 300 200" width="100%" height="auto" role="img" aria-label="Schematic of pilot properties in Yenagoa, Port Harcourt, Bonny and Sagbama">
+      <svg viewBox="0 0 300 200" width="100%" role="img" style={{ height: "auto", display: "block" }} aria-label="Schematic of pilot properties in Yenagoa, Port Harcourt, Bonny and Sagbama">
         <path
           d="M16 56 C 60 48, 90 96, 132 108 S 214 118, 286 104"
           fill="none"
