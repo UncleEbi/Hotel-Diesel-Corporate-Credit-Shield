@@ -2,6 +2,7 @@ import initSqlJs, { type Database } from "sql.js";
 import { SCHEMA_SQL } from "./schema";
 import { seedEmpty, DEMO } from "./seed";
 import type {
+  AnomalyReview,
   AuditEntry,
   BookingStatus,
   CorporateDebtor,
@@ -12,6 +13,7 @@ import type {
   GeneratorLog,
   Payment,
   Property,
+  ReviewOutcome,
   Role,
   UserProfile,
 } from "./types";
@@ -78,7 +80,8 @@ export type Capability =
   | "debtor.view"
   | "debtor.manage"
   | "audit.view"
-  | "finance.export";
+  | "finance.export"
+  | "anomaly.review";
 
 const CAPABILITIES: Record<Role, Capability[]> = {
   owner_gm: [
@@ -95,6 +98,7 @@ const CAPABILITIES: Record<Role, Capability[]> = {
     "debtor.manage",
     "audit.view",
     "finance.export",
+    "anomaly.review",
   ],
   accountant: [
     "dashboard.view",
@@ -108,6 +112,7 @@ const CAPABILITIES: Record<Role, Capability[]> = {
     "debtor.manage",
     "audit.view",
     "finance.export",
+    "anomaly.review",
   ],
   event_mgr: [
     "dashboard.view",
@@ -420,7 +425,119 @@ export class Store {
     );
   }
 
+  reviews(logId: string): AnomalyReview[] {
+    return rows<AnomalyReview>(
+      this.db,
+      `SELECT r.*, u.full_name AS reviewed_by_name
+       FROM anomaly_reviews r LEFT JOIN user_profiles u ON u.id = r.reviewed_by
+       WHERE r.log_id = ? ORDER BY r.created_at DESC, r.rowid DESC`,
+      [logId],
+    );
+  }
+
   /* ---------------------------- writes --------------------------- */
+  reviewAnomaly(
+    input: { logId: string; outcome: ReviewOutcome; note: string; recoveredLiters: string },
+    actor: UserProfile,
+  ): AnomalyReview {
+    if (!can(actor.role, "anomaly.review"))
+      throw new Error("Only the owner, GM or accountant can review a flagged shift.");
+
+    const log = one<{ id: string; anomaly_flag: number; generator_name: string; shift_date: string }>(
+      this.db,
+      "SELECT id, anomaly_flag, generator_name, shift_date FROM v_generator_logs WHERE id = ? AND property_id = ?",
+      [input.logId, this.propertyId],
+    );
+    if (!log) throw new Error("That shift log does not exist on this property.");
+    if (!log.anomaly_flag) throw new Error("That shift was within tolerance — there is nothing to review.");
+
+    const note = input.note.trim();
+    if (note.length < 4) throw new Error("Write a short note saying what you found.");
+
+    const recovered = input.recoveredLiters.trim() === "" ? 0 : Number(input.recoveredLiters);
+    if (!Number.isFinite(recovered) || recovered < 0)
+      throw new Error("Recovered litres must be zero or more.");
+    if (input.outcome !== "recovered" && recovered > 0)
+      throw new Error("Only a 'recovered' review can carry litres back.");
+    if (input.outcome === "recovered" && recovered <= 0)
+      throw new Error("Enter how many litres were recovered, or choose a different outcome.");
+
+    const id = uid();
+    this.db.run(
+      `INSERT INTO anomaly_reviews (id, property_id, log_id, outcome, note, recovered_liters, reviewed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, this.propertyId, input.logId, input.outcome, note, recovered, actor.id],
+    );
+    this.audit(
+      actor,
+      `anomaly.${input.outcome}`,
+      "generator_log",
+      input.logId,
+      `${log.generator_name} shift ${log.shift_date}: ${input.outcome}${recovered > 0 ? `, ${recovered} L recovered` : ""} — ${note}`,
+    );
+    this.schedule();
+    return one<AnomalyReview>(this.db, "SELECT * FROM anomaly_reviews WHERE id = ?", [id])!;
+  }
+
+  /** Flagged shifts still needing a judgement, newest first. */
+  openAnomalies(limit = 200): GeneratorLog[] {
+    return rows<GeneratorLog>(
+      this.db,
+      `SELECT * FROM v_generator_logs
+        WHERE property_id = ? AND anomaly_flag = 1
+          AND COALESCE(review_outcome, 'open') = 'open'
+        ORDER BY start_time DESC LIMIT ?`,
+      [this.propertyId, limit],
+    );
+  }
+
+  /** Monthly review ledger: what was flagged, what closed, what came back. */
+  anomalySummary(): {
+    flagged: number;
+    open: number;
+    confirmed: number;
+    recovered: number;
+    explained: number;
+    recoveredLiters: number;
+    recoveredValue: number;
+    openValue: number;
+  } {
+    const price = this.property().diesel_price_ngn;
+    const all = rows<GeneratorLog>(
+      this.db,
+      "SELECT * FROM v_generator_logs WHERE property_id = ? AND anomaly_flag = 1",
+      [this.propertyId],
+    );
+    let open = 0,
+      confirmed = 0,
+      recovered = 0,
+      explained = 0,
+      recoveredLiters = 0,
+      openValue = 0;
+    for (const l of all) {
+      const outcome = l.review_outcome ?? "open";
+      if (outcome === "open") {
+        open += 1;
+        openValue += (l.leaked_liters ?? 0) * price;
+      } else if (outcome === "confirmed") confirmed += 1;
+      else if (outcome === "explained") explained += 1;
+      else if (outcome === "recovered") {
+        recovered += 1;
+        recoveredLiters += l.recovered_liters ?? 0;
+      }
+    }
+    return {
+      flagged: all.length,
+      open,
+      confirmed,
+      recovered,
+      explained,
+      recoveredLiters,
+      recoveredValue: recoveredLiters * price,
+      openValue,
+    };
+  }
+
   submitShiftLog(input: ShiftLogInput, actor: UserProfile): GeneratorLog {
     if (!can(actor.role, "generator.log")) throw new Error("Your role cannot submit shift logs.");
     const gen = one<Generator>(this.db, "SELECT * FROM generators WHERE id = ? AND property_id = ?", [

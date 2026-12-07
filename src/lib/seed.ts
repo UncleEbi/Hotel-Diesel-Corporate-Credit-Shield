@@ -230,6 +230,52 @@ export function seedDatabase(db: Database): void {
     );
   });
 
+  /* Anomaly reviews ---------------------------------------------------
+     The demo opens with a working review history, not four untouched
+     flags: one recovered (cash back into the ledger), one confirmed as a
+     real loss, one explained by a heavy event night. The newest flag —
+     the zero-drop shift two nights ago — is deliberately left open so the
+     review workflow has something to act on. */
+  const reviewId = (n: number) => `f1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const logId = (n: number) => `b1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const reviews: [string, number, string, string, number, number, string][] = [
+    // [who, createdAtDay, logId, outcome, recoveredL, noteDay, note]
+    [
+      ACCOUNTANT_ID,
+      -9,
+      logId(2),
+      "recovered",
+      28,
+      -9,
+      "Night porter admitted drawing 28 L for a private car. Fuel replaced and a written warning issued; cash equivalent recovered from his float.",
+    ],
+    [
+      OWNER_ID,
+      -3,
+      logId(4),
+      "confirmed",
+      0,
+      -3,
+      "Burn spike is real: the AVR was hunting all night and the exhaust was black. Logged as a mechanical fault, not theft. Workshop booked.",
+    ],
+    [
+      OWNER_ID,
+      -1,
+      logId(9),
+      "explained",
+      0,
+      -1,
+      "Backup ran a 3.5 h cold-room recovery after the utility outage, above its rated load. Reading is genuine, baseline needs revisiting.",
+    ],
+  ];
+  reviews.forEach(([who, , id, outcome, recovered, noteDay, note], i) => {
+    db.run(
+      `INSERT INTO anomaly_reviews (id, property_id, log_id, outcome, note, recovered_liters, reviewed_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [reviewId(i + 1), PROPERTY_ID, id, outcome, note, recovered, who, stamp(noteDay, "17:20")],
+    );
+  });
+
   /* Debtors ---------------------------------------------------------- */
   const debtors: [string, string, string, string, string | null, number, string][] = [
     [

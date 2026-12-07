@@ -134,6 +134,22 @@ CREATE TABLE IF NOT EXISTS payments (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+/* An anomaly review is a judgement on a flagged shift: was it a real loss we
+   recovered, a real loss we accept, or a legitimately heavy shift? Reviews are
+   append-only and the newest one per log wins, so a flag can be re-examined
+   later without erasing the first answer. */
+CREATE TABLE IF NOT EXISTS anomaly_reviews (
+  id TEXT PRIMARY KEY,
+  property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+  log_id TEXT NOT NULL REFERENCES generator_logs(id) ON DELETE CASCADE,
+  outcome TEXT NOT NULL
+    CHECK (outcome IN ('open','confirmed','recovered','explained')),
+  note TEXT NOT NULL,
+  recovered_liters REAL NOT NULL DEFAULT 0 CHECK (recovered_liters >= 0),
+  reviewed_by TEXT NOT NULL REFERENCES user_profiles(id),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   property_id TEXT NOT NULL,
@@ -151,6 +167,7 @@ CREATE INDEX IF NOT EXISTS idx_extras_booking ON event_extras(booking_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_debtor ON event_bookings(debtor_id);
 CREATE INDEX IF NOT EXISTS idx_payments_booking ON payments(booking_id);
 CREATE INDEX IF NOT EXISTS idx_audit_property ON audit_log(property_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_reviews_log ON anomaly_reviews(log_id, created_at);
 
 /* ------------------------------------------------------------------ */
 /* Diesel anomaly engine: run-hours, consumption, variance, idle drop  */
@@ -257,9 +274,49 @@ SELECT
 FROM flags f;
 
 CREATE VIEW IF NOT EXISTS v_generator_logs AS
-SELECT m.*, u.full_name AS logged_by_name
+SELECT m.*, u.full_name AS logged_by_name,
+  COALESCE(r.outcome, CASE WHEN m.anomaly_flag = 1 THEN 'open' END) AS review_outcome,
+  r.note AS review_note,
+  r.recovered_liters AS recovered_liters,
+  r.reviewed_by AS reviewed_by,
+  ru.full_name AS reviewed_by_name,
+  r.created_at AS reviewed_at
 FROM v_generator_log_metrics m
-LEFT JOIN user_profiles u ON u.id = m.logged_by;
+LEFT JOIN user_profiles u ON u.id = m.logged_by
+LEFT JOIN anomaly_reviews r ON r.id = (
+  SELECT r2.id FROM anomaly_reviews r2
+   WHERE r2.log_id = m.id
+   ORDER BY r2.created_at DESC, r2.rowid DESC LIMIT 1
+)
+LEFT JOIN user_profiles ru ON ru.id = r.reviewed_by;
+
+/* The review table is evidence too: no edits, no deletions. Re-reviewing means
+   a new row, and the newest row is what the view reads. */
+CREATE TRIGGER IF NOT EXISTS trg_review_no_update
+BEFORE UPDATE ON anomaly_reviews
+BEGIN
+  SELECT RAISE(ABORT, 'Anomaly reviews are append-only. Record a new review instead.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_review_no_delete
+BEFORE DELETE ON anomaly_reviews
+BEGIN
+  SELECT RAISE(ABORT, 'Anomaly reviews are append-only.');
+END;
+
+/* A review may only point at a flagged log on its own property. */
+CREATE TRIGGER IF NOT EXISTS trg_review_shape
+BEFORE INSERT ON anomaly_reviews
+BEGIN
+  SELECT CASE
+    WHEN (SELECT anomaly_flag FROM generator_logs WHERE id = NEW.log_id) IS NOT 1
+      THEN RAISE(ABORT, 'Only a flagged shift can be reviewed.')
+    WHEN (SELECT property_id FROM generator_logs WHERE id = NEW.log_id) <> NEW.property_id
+      THEN RAISE(ABORT, 'Review does not belong to this property.')
+    WHEN NEW.outcome = 'open' THEN
+      RAISE(ABORT, 'A review must resolve the flag: confirmed, recovered or explained.')
+  END;
+END;
 
 CREATE TRIGGER IF NOT EXISTS trg_genlog_eval_insert
 AFTER INSERT ON generator_logs

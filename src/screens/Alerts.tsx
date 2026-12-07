@@ -7,6 +7,7 @@ import { downloadCsv, formatStamp, formatWeekday, liters, money, pct } from "../
 import { EmptyState, PageHead, SectionRule } from "../components/ui";
 import { usePhotoViewer } from "../components/inputs";
 import { LogDetail } from "./LogDetail";
+import { ReviewSheet } from "../components/ReviewSheet";
 import { IconBolt, IconCheck, IconDownload, IconFuel, IconTrend } from "../components/icons";
 
 export function Alerts() {
@@ -33,6 +34,7 @@ export function Alerts() {
   });
 
   const leakLiters = flagged.reduce((s, l) => s + (l.leaked_liters ?? 0), 0);
+  const summary = store.anomalySummary();
   const leakValue = leakLiters * property.diesel_price_ngn;
   const burnCount = flagged.filter((l) => l.anomaly_reason?.includes("Burn")).length;
   const idleCount = flagged.filter((l) => l.anomaly_reason?.includes("Idle")).length;
@@ -92,7 +94,8 @@ export function Alerts() {
           </div>
           <div className="stat-figure">{flagged.length}</div>
           <div className="stat-sub">
-            {burnCount} burn-rate · {idleCount} idle drop · {flagged.length - burnCount - idleCount} zero drop
+            {summary.open} open · {summary.recovered + summary.confirmed} closed with judgement ·{" "}
+            {summary.explained} explained
           </div>
         </div>
         <div className="ledger-cell">
@@ -129,11 +132,27 @@ export function Alerts() {
                         <span className="dot" /> {log.anomaly_reason?.includes("Idle") ? "Idle drop" : log.anomaly_reason?.includes("Zero") ? "Zero drop" : "Burn rate"}
                       </span>
                       <span className="badge badge-mute">{log.generator_name}</span>
+                      {!log.review_outcome || log.review_outcome === "open" ? (
+                        <span className="badge badge-flag badge-outline">Open</span>
+                      ) : log.review_outcome === "recovered" ? (
+                        <span className="badge badge-ok">
+                          <IconCheck size={11} /> Recovered {liters(log.recovered_liters ?? 0)}
+                        </span>
+                      ) : log.review_outcome === "confirmed" ? (
+                        <span className="badge badge-mute">Confirmed loss</span>
+                      ) : (
+                        <span className="badge badge-mute">Explained</span>
+                      )}
                     </div>
                     <h3 style={{ fontSize: 15, fontWeight: 600, marginTop: 7 }}>
                       {formatWeekday(log.shift_date)} · {formatStamp(log.start_time)}
                     </h3>
                     <p className="small" style={{ color: "var(--red)", marginTop: 3 }}>{log.anomaly_reason}</p>
+                    {log.review_outcome && log.review_outcome !== "open" && log.review_note && (
+                      <p className="review-note">
+                        <b>{log.reviewed_by_name ?? "Reviewed"}</b> · {formatStamp(log.reviewed_at ?? "")} — {log.review_note}
+                      </p>
+                    )}
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div className="tiny muted">Estimated leakage</div>
@@ -160,6 +179,14 @@ export function Alerts() {
                   <button className="btn btn-sm btn-ghost" onClick={() => navigate("/diesel")}>
                     Log next shift
                   </button>
+                  {(!log.review_outcome || log.review_outcome === "open") && can(user.role, "anomaly.review") && (
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => open(<ReviewSheet log={log} />, { wide: true })}
+                    >
+                      <IconCheck size={13} /> Close this flag
+                    </button>
+                  )}
                   <span className="tiny muted right">Logged {formatStamp(log.created_at)} by {log.logged_by_name}</span>
                 </div>
               </div>

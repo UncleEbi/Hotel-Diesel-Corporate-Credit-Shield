@@ -77,6 +77,27 @@ export interface GeneratorLog {
   expected_burn_rate_lph?: number;
   tolerance_pct?: number;
   logged_by_name?: string;
+  /** Latest review of the flag, if any. NULL/undefined → still open. */
+  review_outcome?: "open" | "confirmed" | "recovered" | "explained" | null;
+  review_note?: string | null;
+  recovered_liters?: number | null;
+  reviewed_by?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+}
+
+export type ReviewOutcome = "confirmed" | "recovered" | "explained";
+
+export interface AnomalyReview {
+  id: string;
+  property_id: string;
+  log_id: string;
+  outcome: "open" | "confirmed" | "recovered" | "explained";
+  note: string;
+  recovered_liters: number;
+  reviewed_by: string;
+  created_at: string;
+  reviewed_by_name?: string | null;
 }
 
 export interface CorporateDebtor {
