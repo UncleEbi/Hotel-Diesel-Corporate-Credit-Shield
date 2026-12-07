@@ -1,0 +1,14 @@
+{
+  "name": "Leakage Shield — Diesel & Credit Control",
+  "short_name": "Leakage Shield",
+  "description": "Catch generator diesel leakage and unbilled event extras, with signed client proof.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#edefe7",
+  "theme_color": "#0c2621",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "/icon-192.svg", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-512.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
